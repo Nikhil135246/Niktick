@@ -12,13 +12,14 @@ Point at anything on your Windows screen and ask AI about it, by voice or text. 
 
 - **Hold the right mouse button for 1 second** on anything, then speak. It asks when you pause for 2 seconds.
 - **Ctrl+Space** opens the same popup for typing.
-- **Select text or double-click**, then click **Ask**.
+- **Select text**, then click **Ask**.
+- The **gear** in the popup turns the Ask button and automatic mic on or off. Double-click is off by default.
 - **Esc** closes the popup.
 
 ## Privacy
 
 - Your first question in each popup sends a screenshot of the area around the mouse to the LLM server you set in `.env`. Use an `https` address if you can.
-- Voice typing is Windows' own (Win+H), which sends audio to Microsoft.
+- Voice typing is Windows' own (Win+H). It may send audio to Microsoft when you are online.
 - Web searches go to Yahoo, Brave or Bing.
 
 ## Checks

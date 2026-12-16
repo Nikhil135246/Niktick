@@ -3,7 +3,8 @@
 # dependencies = ["openai", "httpx", "pillow", "uiautomation", "ddgs"]
 # ///
 """Offline self-check against a fake LLM server. Run: uv run --script test_assistant.py"""
-import json, os, threading
+import json, os, tempfile, threading
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import openai
 import assistant
@@ -29,6 +30,8 @@ class FakeLLM(BaseHTTPRequestHandler):
             deltas = [{"tool_calls": [{"index": 0, "id": "c1", "type": "function",
                                        "function": {"name": "web_search", "arguments": '{"que'}}]},
                       {"tool_calls": [{"index": 0, "function": {"arguments": 'ry": "cats"}'}}]}]
+        elif body["messages"][-1]["content"] == "say nothing":
+            deltas = [{"content": ""}]
         else:
             deltas = [{"content": "Hello "}, {"content": "there"}]
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
@@ -58,6 +61,7 @@ if __name__ == "__main__":
     client = start()
     out, messages = run(client, "hi")
     assert out == "Hello there" and messages[-1]["content"] == out
+    assert "could not find" in run(client, "say nothing")[0]
 
     searched = []
     real_search, assistant.web_search = assistant.web_search, lambda a: searched.append(json.loads(a)) or "cat facts"
@@ -74,4 +78,13 @@ if __name__ == "__main__":
     FakeLLM.refuse_images = True
     out, _ = run(client, list(picture))
     assert out.startswith("Hello there") and "Screenshot blocked" in out and not has_image(requests[-1])
+
+    with tempfile.TemporaryDirectory() as folder:
+        assistant.SETTINGS_FILE = Path(folder, "settings.json")
+        assert assistant.load_settings()["double_click"] is False
+        assistant.SETTINGS_FILE.write_text('{"double_click": true, "unknown": 1}')
+        assert assistant.load_settings()["double_click"] is True and "unknown" not in assistant.load_settings()
+        for damaged in ("{broken", "[]", "null"):
+            assistant.SETTINGS_FILE.write_text(damaged)
+            assert assistant.load_settings()["select_text"] is True
     print("All checks passed")
