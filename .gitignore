@@ -1,3 +1,5 @@
 .env
 __pycache__/
 settings.json
+memory.json
+memory.tmp

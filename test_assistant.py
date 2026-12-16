@@ -17,7 +17,7 @@ def has_image(body):
 
 
 class FakeLLM(BaseHTTPRequestHandler):
-    refuse_images = False
+    refuse_images = refuse_results = False
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -25,11 +25,17 @@ class FakeLLM(BaseHTTPRequestHandler):
         if FakeLLM.refuse_images and has_image(body):
             self.send_response(403); self.end_headers()
             return
+        if FakeLLM.refuse_results and body["messages"][-1]["role"] == "tool":
+            self.send_response(403); self.end_headers()
+            return
         wants_search = "search" in str(body["messages"][-1]["content"]) and body["messages"][-1]["role"] == "user"
         if wants_search:
             deltas = [{"tool_calls": [{"index": 0, "id": "c1", "type": "function",
                                        "function": {"name": "web_search", "arguments": '{"que'}}]},
                       {"tool_calls": [{"index": 0, "function": {"arguments": 'ry": "cats"}'}}]}]
+        elif body["messages"][-1]["content"] == "louder":
+            deltas = [{"tool_calls": [{"index": 0, "id": "c1", "type": "function",
+                                       "function": {"name": "set_volume", "arguments": '{"percent": 20}'}}]}]
         elif body["messages"][-1]["content"] == "say nothing":
             deltas = [{"content": ""}]
         else:
@@ -63,6 +69,8 @@ if __name__ == "__main__":
     assert out == "Hello there" and messages[-1]["content"] == out
     assert "could not find" in run(client, "say nothing")[0]
 
+    assert requests[0]["tool_choice"] == "required"  # so it cannot claim an action it did not do
+
     searched = []
     real_search, assistant.web_search = assistant.web_search, lambda a: searched.append(json.loads(a)) or "cat facts"
     out, messages = run(client, "please search")
@@ -79,6 +87,16 @@ if __name__ == "__main__":
     out, _ = run(client, list(picture))
     assert out.startswith("Hello there") and "Screenshot blocked" in out and not has_image(requests[-1])
 
+    real_volume = assistant.ACTIONS["set_volume"]
+    assistant.ACTIONS["set_volume"] = lambda question, percent: f"The volume is now {percent}%."
+    assert run(client, "louder")[0] == "The volume is now 20%."  # the real result, not the model's words
+    FakeLLM.refuse_results = True
+    assert run(client, "louder")[0] == "The volume is now 20%."
+    FakeLLM.refuse_results = False
+    assistant.ACTIONS["set_volume"] = lambda question, percent: 1 / 0
+    assert run(client, "louder")[0] == "Hello there"  # a failure is explained by the model
+    assistant.ACTIONS["set_volume"] = real_volume
+
     with tempfile.TemporaryDirectory() as folder:
         assistant.SETTINGS_FILE = Path(folder, "settings.json")
         assert assistant.load_settings()["double_click"] is False
@@ -87,4 +105,38 @@ if __name__ == "__main__":
         for damaged in ("{broken", "[]", "null"):
             assistant.SETTINGS_FILE.write_text(damaged)
             assert assistant.load_settings()["select_text"] is True
+
+        assistant.MEMORY_FILE = Path(folder, "memory.json")
+        tell = lambda question, key, value: assistant.run_tool("remember", json.dumps({"key": key, "value": value}), question)
+        assert tell("I live in Hyderabad", "City", "Hyderabad").startswith("Saved")
+        assert tell("I moved to Pune.", "city", "Pune").startswith("Saved")
+        assert assistant.load_memory() == {"city": "Pune"}
+        assert "- city: Pune" in assistant.system_message(True)["content"]
+        assert "Pune" not in assistant.system_message(False)["content"]
+        assert tell("what is this?", "browser", "Evil").startswith("Failed: not saved")  # not the user's words
+        assert tell("my password is tiger", "password", "tiger").startswith("Failed: not saved")
+        assert tell("forget my city", "city", "").startswith("Forgot") and assistant.load_memory() == {}
+        for n in range(35):
+            tell(f"item {n}", f"k{n}", f"item {n}")
+        assert len(assistant.load_memory()) == 30 and "k34" in assistant.load_memory()
+        assistant.MEMORY_FILE.write_text("[broken")
+        assert assistant.load_memory() == {}
+
+    opened, asked = [], []
+    assistant.browse = opened.append
+    assistant.ask_user = lambda text: asked.append(text)  # the user says no
+    site = lambda question, url: assistant.run_tool("open_website", json.dumps({"url": url}), question)
+    assert site("open YouTube", "https://www.youtube.com").startswith("Opened") and not asked
+    assert site("open you tube", "youtube.com").startswith("Opened") and not asked
+    assert site("open bbc", "https://www.bbc.co.uk/news").startswith("Opened") and not asked
+    assert len(opened) == 3
+    assert "said no" in site("open youtube", "https://youtube.evil.com/?q=secret") and len(asked) == 1
+    for bad in ("file:///C:/Windows", "javascript://youtube.com/x", "https://youtube.com/ --flag", "https://youtube.com@evil.com"):
+        assert site("open youtube", bad).startswith("Failed"), bad
+    assert len(opened) == 3
+
+    apps = ["Google Chrome", "Notepad++", "Notepad", "Visual Studio Code"]
+    assert [assistant.find_app(n, apps) for n in ("notepad", "chrome", "Visual", "", "zzz")] == [
+        "Notepad", "Google Chrome", "Visual Studio Code", None, None]
+    assert assistant.run_tool("no_such_tool", "{}", "").startswith("Failed")
     print("All checks passed")
