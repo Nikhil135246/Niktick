@@ -283,7 +283,7 @@ fn failure(status: u32, response: http::Response) -> Failure {
 pub fn first_message(question: &str, info: &[(String, String)], image: Option<String>) -> Value {
     let context: Vec<String> = info.iter().map(|(k, v)| format!("{k}: {v}")).collect();
     let context = if context.is_empty() { "unknown".to_string() } else { context.join("\n") };
-    let text = format!("{question}\n\n[Under the mouse, only for questions about the screen]\n{context}");
+    let text = format!("{question}{SCREEN_MARK}\n{context}");
     match image {
         None => json!(text),
         Some(url) => json!([{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": url}}]),
@@ -305,6 +305,31 @@ fn drop_images(messages: &mut [Value]) -> bool {
 }
 
 /// The streaming response, or the status and response of a refusal.
+const SCREEN_MARK: &str = "\n\n[Under the mouse, only for questions about the screen]";
+
+/// Remove what was under the mouse from the first question; true if it was there.
+/// A firewall on the user's network blocks requests that contain code or commands, which screens often show.
+fn drop_screen(messages: &mut [Value]) -> bool {
+    for m in messages.iter_mut().filter(|m| m["role"] == "user") {
+        if let Some((question, _)) = m["content"].as_str().and_then(|c| c.split_once(SCREEN_MARK)) {
+            m["content"] = json!(question.to_string());
+            return true;
+        }
+    }
+    false
+}
+
+/// Empty the search and action results; true if any were left. They can trip the same firewall.
+fn drop_results(messages: &mut [Value]) -> bool {
+    const BLOCKED: &str = "A firewall blocked these results on the way to you. Say you could not get them.";
+    let mut found = false;
+    for m in messages.iter_mut().filter(|m| m["role"] == "tool" && m["content"] != BLOCKED) {
+        m["content"] = json!(BLOCKED);
+        found = true;
+    }
+    found
+}
+
 fn post(llm: &Llm, messages: &[Value], tools: &[Value], choice: &str) -> Result<Result<http::Response, (u32, http::Response)>, Failure> {
     let body = json!({"model": llm.model, "messages": messages, "tools": tools, "tool_choice": choice, "stream": true,
                       "chat_template_kwargs": {"enable_thinking": false}});
@@ -327,7 +352,7 @@ pub fn answer(llm: &Llm, messages: &mut Vec<Value>, out: &mut dyn FnMut(Out), st
     if !memory {
         tools.pop();
     }
-    let mut note = "";
+    let mut note = String::new();
     let mut done: Vec<String> = vec![]; // results of actions that worked
     let mut chat = words(question).iter()  // the user also wants an answer in words
         .any(|w| ["what", "whats", "how", "why", "who", "when", "where", "which", "tell", "explain"].contains(&w.as_str()));
@@ -335,17 +360,23 @@ pub fn answer(llm: &Llm, messages: &mut Vec<Value>, out: &mut dyn FnMut(Out), st
     for attempt in 0..6 {
         // The first round must pick a tool: left free, the model says "opened it" without doing it.
         let choice = if attempt == 0 { "required" } else if attempt < 5 { "auto" } else { "none" };
-        let response = match post(llm, messages, &tools, choice)? {
-            Ok(r) => r,
-            Err((code, _)) if [400, 403, 415, 422, 500].contains(&code) && drop_images(messages) => {
-                note = "\n\nScreenshot blocked, so this uses on-screen text only.";
-                post(llm, messages, &tools, choice)?.map_err(|(code, r)| failure(code, r))?
+        // When refused, leave out more each time; the trimmed messages stay trimmed for later questions.
+        let response = loop {
+            match post(llm, messages, &tools, choice)? {
+                Ok(r) => break r,
+                Err((code, _)) if [400, 403, 415, 422, 500].contains(&code) && drop_images(messages) => {
+                    note += "\n\nScreenshot blocked, so this uses on-screen text only.";
+                }
+                Err((403, _)) if drop_screen(messages) => {
+                    note = "\n\nA firewall blocked what was on the screen, so this answer does not use it.".into();
+                }
+                Err((403, _)) if drop_results(messages) => {}
+                Err(_) if !done.is_empty() => {
+                    out(Out::Text(done.join("\n")));
+                    return Ok(());
+                }
+                Err((code, r)) => return Err(failure(code, r)),
             }
-            Err(_) if !done.is_empty() => {
-                out(Out::Text(done.join("\n")));
-                return Ok(());
-            }
-            Err((code, r)) => return Err(failure(code, r)),
         };
         let mut text = String::new();
         let mut calls: BTreeMap<u64, [String; 3]> = BTreeMap::new(); // id, name, arguments; arguments arrive in pieces
@@ -382,7 +413,7 @@ pub fn answer(llm: &Llm, messages: &mut Vec<Value>, out: &mut dyn FnMut(Out), st
                 out(Out::Text("I could not find a clear answer. Try asking in different words.".into()));
             }
             if !note.is_empty() {
-                out(Out::Text(note.into()));
+                out(Out::Text(note));
             }
             return Ok(());
         }
@@ -459,7 +490,8 @@ mod tests {
                 let last = body["messages"].as_array().unwrap().last().unwrap().clone();
                 let has_image = body["messages"].as_array().unwrap().iter().any(|m| m["content"].is_array());
                 let all = body.to_string();
-                let refuse = (all.contains("refuse images") && has_image) || (all.contains("refuse results") && last["role"] == "tool");
+                let refuse = (all.contains("refuse images") && has_image) || (all.contains("refuse results") && last["role"] == "tool")
+                    || all.contains("BLOCKME"); // like the user's firewall, which refuses code and commands anywhere
                 let reply = if refuse {
                     "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
                 } else {
@@ -508,6 +540,15 @@ mod tests {
         let (out, messages) = run_with(&llm, picture, &mut |_, _| unreachable!());
         assert!(out.starts_with("Hello there") && out.contains("Screenshot blocked"), "{out}");
         assert!(messages[0]["content"].is_string());
+
+        // screen details that trip the firewall are left out, and stay out for the next question
+        let mut messages = vec![json!({"role": "user", "content": first_message("hi", &[("Item".into(), "BLOCKME".into())], Some("data:,".into()))})];
+        let mut text = String::new();
+        answer(&llm, &mut messages, &mut |o| if let Out::Text(t) = o { text += &t }, &|| false, "hi", false, &mut |_, _| unreachable!()).ok().unwrap();
+        assert!(text.starts_with("Hello there") && text.contains("blocked what was on the screen"), "{text}");
+        assert_eq!(messages[0]["content"], "hi");
+        let (out, _) = run_with(&llm, json!("please search"), &mut |_, _| "BLOCKME results".into());
+        assert_eq!(out, "Hello there"); // the search results were left out instead
 
         let volume = &mut |_: &str, _: &str| "The volume is now 20%.".to_string();
         assert_eq!(run_with(&llm, json!("louder"), volume).0, "The volume is now 20%."); // the real result, not the model's words
@@ -569,6 +610,25 @@ mod tests {
         assert_eq!(plain("a &amp; <b>b</b> &#39;c&#x27; &bogus"), "a & b 'c' &bogus");
         assert_eq!(decode("https%3A%2F%2Fx.com%2Fa+b"), "https://x.com/a b");
         assert!(web_search("{broken").starts_with("Search failed"));
+    }
+
+    #[test]
+    #[ignore] // uses your LLM server from .env
+    fn live_firewall() {
+        let env = load_env(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".env"));
+        let llm = Llm { base: env["LLM_BASE_URL"].clone(), model: env["LLM_MODEL"].clone(), key: env["LLM_API_KEY"].clone() };
+        let screen = [("Item".to_string(), "Edit \"SELECT * FROM users WHERE id = 1; <script>alert(1)</script>\"".to_string())];
+        let mut messages = vec![system_message(None, "today"), json!({"role": "user", "content": first_message("What is 2 + 2?", &screen, None)})];
+        for question in ["What is 2 + 2?", "OK."] {
+            if question == "OK." {
+                messages.push(json!({"role": "user", "content": question}));
+            }
+            let mut text = String::new();
+            let result = answer(&llm, &mut messages, &mut |o| if let Out::Text(t) = o { text += &t }, &|| false, question, false, &mut |_, _| "Failed: not here".into());
+            println!("{question} -> {} {text:?}", result.as_ref().err().map(|f| f.message()).unwrap_or_default());
+            assert!(result.is_ok());
+            assert!(!messages[1]["content"].to_string().contains("SELECT")); // left out, and stays out
+        }
     }
 
     #[test]
