@@ -1,12 +1,14 @@
 # Niktick
 
-Point at anything on your Windows screen and ask AI about it, by voice or text. Lightweight, with free web search and your own LLM.
+Point at anything on your Windows screen and ask AI about it, by voice or text. It can also open apps and websites, play YouTube videos and set the volume. One small program (under 1 MB) written in Rust, with free web search and your own LLM.
 
 ## Setup
 
-1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
+1. Install [Rust](https://rustup.rs).
 2. Copy `.env.example` to `.env` and fill in your LLM server, model and key. Any OpenAI-compatible server with tool calling should work; image support gives better answers.
-3. Double-click `start.bat`. The first start downloads the add-ons (about 70 MB). To quit, close the minimised window.
+3. Double-click `start.bat`. The first start builds the program (about a minute). After that it starts at once.
+
+To quit, open the gear menu in the popup and choose **Quit Niktick**.
 
 ## Use
 
@@ -15,7 +17,7 @@ Point at anything on your Windows screen and ask AI about it, by voice or text. 
 - **Select text**, then click **Ask**.
 - **Ask it to do things**: "open YouTube", "play Dandelions at 20% volume", "louder", "pause the music", "open Calculator". It asks first before opening a website you did not name.
 - **Tell it about yourself**: "my name is Asha", "I live in Pune", "I prefer Brave". It remembers up to 30 short facts. Say "forget my city", or see and clear everything from the gear.
-- The **gear** in the popup turns the Ask button and automatic mic and memory on or off. Double-click is off by default.
+- The **gear** in the popup turns the Ask button, automatic mic and memory on or off. Double-click is off by default.
 - **Esc** closes the popup.
 
 ## Privacy
@@ -24,11 +26,11 @@ Point at anything on your Windows screen and ask AI about it, by voice or text. 
 - What it remembers is in `memory.json` on your PC, and is sent to your LLM server with each question while memory is on.
 - Playing a video sends its name to YouTube.
 - Voice typing is Windows' own (Win+H). It may send audio to Microsoft when you are online.
-- Web searches go to Yahoo, Brave or Bing.
+- Web searches go to DuckDuckGo, or Bing if that fails.
 
 ## Checks
 
 ```
-uv run --script test_assistant.py   # offline, uses a fake LLM
-uv run --script check_llm.py        # your real LLM
+cargo test --release                 # offline, uses a fake LLM
+cargo test --release -- --ignored    # live web search, YouTube, app list and volume
 ```

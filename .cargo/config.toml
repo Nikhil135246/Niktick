@@ -1,0 +1,3 @@
+[target.x86_64-pc-windows-gnu]
+# Rust's own MinGW linker, even if another MinGW is on PATH
+rustflags = ["-C", "link-self-contained=yes"]

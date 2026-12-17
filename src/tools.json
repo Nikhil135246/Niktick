@@ -1,0 +1,157 @@
+[
+ {
+  "type": "function",
+  "function": {
+   "name": "just_answer",
+   "description": "Choose this when the user only asks or chats and no other tool fits, and also next to an action if they ask a question too.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "web_search",
+   "description": "Search the internet for current information.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "query"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "open_app",
+   "description": "Open an app installed on this PC.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "open_website",
+   "description": "Open a website in the user's browser. Only when the user asks to open or go to a site, never to look something up. This starts the browser too, so do not open that first.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "Full https address"
+     }
+    },
+    "required": [
+     "url"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "play_youtube",
+   "description": "Find a song or video on YouTube and play it. This opens YouTube too, so open nothing else.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "query"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "set_volume",
+   "description": "Set the speaker volume of this PC. 0 is silent.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "percent": {
+      "type": "number",
+      "description": "0 to 100, or the change if relative, such as -10"
+     },
+     "relative": {
+      "type": "boolean",
+      "description": "true for louder or quieter by percent"
+     }
+    },
+    "required": [
+     "percent"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "media_key",
+   "description": "Control whatever is playing now.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string",
+      "enum": [
+       "play_pause",
+       "next",
+       "previous"
+      ]
+     }
+    },
+    "required": [
+     "key"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "remember",
+   "description": "Save a lasting fact the user says about themselves or how they like things, one call per fact. Not for one-off questions, passwords, bank or health details. To forget a fact, send its key with an empty value.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string",
+      "description": "Short, for example name, city, browser, language, job, answer style"
+     },
+     "value": {
+      "type": "string",
+      "description": "In the user's own words, for example Hyderabad"
+     }
+    },
+    "required": [
+     "key",
+     "value"
+    ]
+   }
+  }
+ }
+]
