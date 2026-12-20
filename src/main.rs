@@ -737,7 +737,8 @@ fn ask() {
     let typed = edit_text(p.edit).trim().to_string();
     let question = if typed.is_empty() { DEFAULT_QUESTION.to_string() } else { typed };
     unsafe { let _ = SetWindowTextW(p.edit, w!("")); }
-    let content = if p.messages.len() == 1 { first_message(&question, &p.info, p.image.take()) } else { json!(question) };
+    let follow_up = p.messages.len() > 1; // the first message already carries the under-mouse context
+    let content = if follow_up { json!(question) } else { first_message(&question, &p.info, p.image.take()) };
     p.messages.push(json!({"role": "user", "content": content}));
     let (id, closed, mut messages) = (p.id, p.closed.clone(), p.messages.clone());
     p.busy = true;
@@ -745,6 +746,22 @@ fn ask() {
     status("Thinking\u{2026}");
     std::thread::spawn(move || {
         unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        if follow_up {
+            // The screen may have changed since the last turn (we clicked, opened something): give a fresh look.
+            for m in messages.iter_mut() { // drop stale snapshots so only the latest one remains
+                if let Some(s) = m["content"].as_str() {
+                    if let Some(i) = s.find("\n\n[On screen now") {
+                        m["content"] = json!(s[..i].to_string());
+                    }
+                }
+            }
+            let now = screen::screen_now();
+            if !now.is_empty() {
+                if let Some(last) = messages.last_mut() {
+                    last["content"] = json!(format!("{question}\n\n[On screen now, for on-screen requests]\n{now}"));
+                }
+            }
+        }
         let mut out = |o: Out| match o {
             Out::Text(text) => post(Event::Write { popup: id, text, status: false }),
             Out::Status(text) => post(Event::Write { popup: id, text, status: true }),

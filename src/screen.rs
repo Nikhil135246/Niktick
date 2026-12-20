@@ -173,9 +173,9 @@ fn clickable(id: i32) -> bool {
     matches!(id, 50000 | 50002 | 50003 | 50005 | 50007 | 50011 | 50013 | 50019 | 50024 | 50031)
 }
 
-/// Depth-first search of the window for the clickable element whose name best matches `want` (already lowercase).
-fn find_clickable(walker: &IUIAutomationTreeWalker, element: &IUIAutomationElement, want: &str,
-                  best: &mut Option<(usize, String, IUIAutomationElement)>, budget: &mut i32) {
+/// Depth-first walk collecting every clickable element with its name.
+fn collect_clickable(walker: &IUIAutomationTreeWalker, element: &IUIAutomationElement,
+                     out: &mut Vec<(String, IUIAutomationElement)>, budget: &mut i32) {
     if *budget <= 0 {
         return;
     }
@@ -183,17 +183,13 @@ fn find_clickable(walker: &IUIAutomationTreeWalker, element: &IUIAutomationEleme
     unsafe {
         if let (Ok(id), Ok(name)) = (element.CurrentControlType(), element.CurrentName()) {
             let name = name.to_string();
-            let low = name.to_lowercase();
-            if clickable(id.0) && !name.trim().is_empty() && low.contains(want) {
-                let score = if low == want { 0 } else { name.chars().count() }; // exact match wins, else the shortest name
-                if best.as_ref().is_none_or(|(s, _, _)| score < *s) {
-                    *best = Some((score, name, element.clone()));
-                }
+            if clickable(id.0) && !name.trim().is_empty() {
+                out.push((name, element.clone()));
             }
         }
         let mut child = walker.GetFirstChildElement(element);
         while let Ok(c) = child {
-            find_clickable(walker, &c, want, best, budget);
+            collect_clickable(walker, &c, out, budget);
             if *budget <= 0 {
                 break;
             }
@@ -212,10 +208,24 @@ fn click_inner(target: &str) -> Result<String, String> {
         let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL).map_err(|e| e.message())?;
         let root = ui.ElementFromHandle(active_window()).map_err(|e| e.message())?;
         let walker = ui.ControlViewWalker().map_err(|e| e.message())?;
-        let mut best = None;
+        let mut items = vec![];
         let mut budget = 3000; // large windows can hold thousands of elements; stop before we hang
-        find_clickable(&walker, &root, &want, &mut best, &mut budget);
-        let (_, label, element) = best.ok_or(format!("nothing clickable called \u{201c}{target}\u{201d} is on the screen now."))?;
+        collect_clickable(&walker, &root, &mut items, &mut budget);
+        let best = items.iter()
+            .filter(|(name, _)| name.to_lowercase().contains(&want))
+            .min_by_key(|(name, _)| if name.to_lowercase() == want { 0 } else { name.chars().count() });
+        let Some((label, element)) = best else {
+            let mut names: Vec<String> = items.iter().map(|(n, _)| n.clone()).collect();
+            names.sort();
+            names.dedup();
+            names.truncate(40);
+            return Err(if names.is_empty() {
+                format!("nothing clickable called \u{201c}{target}\u{201d} is on the screen now.")
+            } else {
+                format!("I do not see \u{201c}{target}\u{201d}. These can be clicked: {}.", names.join(", "))
+            });
+        };
+        let (label, element) = (label.clone(), element.clone());
         // Invoke is cleanest: it clicks most buttons, links and menu items without moving the mouse.
         if let Ok(invoke) = element.GetCurrentPattern(UIA_InvokePatternId).and_then(|p| p.cast::<IUIAutomationInvokePattern>()) {
             invoke.Invoke().map_err(|e| e.message())?;
@@ -241,6 +251,32 @@ pub fn click(target: &str) -> Result<String, String> {
         let _ = send.send(click_inner(&target));
     });
     receive.recv_timeout(Duration::from_secs(4)).unwrap_or_else(|_| Err("the window did not respond.".into()))
+}
+
+fn screen_now_inner() -> String {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(ui) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_ALL) else { return String::new() };
+        let Ok(root) = ui.ElementFromHandle(active_window()) else { return String::new() };
+        let title = root.CurrentName().map(|n| n.to_string()).unwrap_or_default();
+        let Ok(walker) = ui.ControlViewWalker() else { return String::new() };
+        let mut items = vec![];
+        let mut budget = 2000;
+        collect_clickable(&walker, &root, &mut items, &mut budget);
+        let mut names: Vec<String> = items.into_iter().map(|(n, _)| n).collect();
+        names.dedup();
+        names.truncate(40);
+        format!("Window: {title}\nClickable: {}", names.join(", "))
+    }
+}
+
+/// A fresh look at the window the user is on now: its title and what can be clicked. For follow-up questions after the screen changed.
+pub fn screen_now() -> String {
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(screen_now_inner());
+    });
+    receive.recv_timeout(Duration::from_millis(1500)).unwrap_or_default()
 }
 
 /// Many apps do not report selections, but nearly all show the I-beam over text.
