@@ -8,7 +8,7 @@ use crate::http;
 pub const DEFAULT_QUESTION: &str = "What is this and what does it do?";
 const SYSTEM: &str = include_str!("system_prompt.txt");
 const TOOLS: &str = include_str!("tools.json"); // the last one is remember
-pub const ACTIONS: [&str; 6] = ["remember", "open_app", "open_website", "play_youtube", "set_volume", "media_key"];
+pub const ACTIONS: [&str; 7] = ["remember", "open_app", "open_website", "play_youtube", "set_volume", "media_key", "click"];
 
 // ---------- Settings ----------
 

@@ -133,6 +133,25 @@
  {
   "type": "function",
   "function": {
+   "name": "click",
+   "description": "Click a button, link, menu item, tab or checkbox in the window the user is looking at, by the text shown on it. Use when the user says to click, press, open or choose something on the screen.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "type": "string",
+      "description": "The exact text on the thing to click, for example Save or Sign in"
+     }
+    },
+    "required": [
+     "target"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
    "name": "remember",
    "description": "Save a lasting fact the user says about themselves or how they like things, one call per fact. Not for one-off questions, passwords, bank or health details. To forget a fact, send its key with an empty value.",
    "parameters": {

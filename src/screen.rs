@@ -6,7 +6,8 @@ use windows::Win32::Foundation::{COLORREF, POINT};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::UI::Accessibility::*;
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorInfo, LoadCursorW, CURSORINFO, IDC_IBEAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{mouse_event, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorInfo, GetForegroundWindow, LoadCursorW, SetCursorPos, CURSORINFO, IDC_IBEAM};
 
 const SHOT_W: i32 = 1200;
 const SHOT_H: i32 = 800;
@@ -117,10 +118,108 @@ pub fn screenshot(x: i32, y: i32) -> Option<String> {
     }
 }
 
+/// Control types we are willing to click: Button, CheckBox, ComboBox, Hyperlink, ListItem, MenuItem, RadioButton, TabItem, TreeItem, SplitButton.
+fn clickable(id: i32) -> bool {
+    matches!(id, 50000 | 50002 | 50003 | 50005 | 50007 | 50011 | 50013 | 50019 | 50024 | 50031)
+}
+
+/// Depth-first search of the window for the clickable element whose name best matches `want` (already lowercase).
+fn find_clickable(walker: &IUIAutomationTreeWalker, element: &IUIAutomationElement, want: &str,
+                  best: &mut Option<(usize, String, IUIAutomationElement)>, budget: &mut i32) {
+    if *budget <= 0 {
+        return;
+    }
+    *budget -= 1;
+    unsafe {
+        if let (Ok(id), Ok(name)) = (element.CurrentControlType(), element.CurrentName()) {
+            let name = name.to_string();
+            let low = name.to_lowercase();
+            if clickable(id.0) && !name.trim().is_empty() && low.contains(want) {
+                let score = if low == want { 0 } else { name.chars().count() }; // exact match wins, else the shortest name
+                if best.as_ref().is_none_or(|(s, _, _)| score < *s) {
+                    *best = Some((score, name, element.clone()));
+                }
+            }
+        }
+        let mut child = walker.GetFirstChildElement(element);
+        while let Ok(c) = child {
+            find_clickable(walker, &c, want, best, budget);
+            if *budget <= 0 {
+                break;
+            }
+            child = walker.GetNextSiblingElement(&c);
+        }
+    }
+}
+
+fn click_inner(target: &str) -> Result<String, String> {
+    let want = target.trim().to_lowercase();
+    if want.is_empty() {
+        return Err("say what to click.".into());
+    }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL).map_err(|e| e.message())?;
+        let root = ui.ElementFromHandle(GetForegroundWindow()).map_err(|e| e.message())?;
+        let walker = ui.ControlViewWalker().map_err(|e| e.message())?;
+        let mut best = None;
+        let mut budget = 3000; // large windows can hold thousands of elements; stop before we hang
+        find_clickable(&walker, &root, &want, &mut best, &mut budget);
+        let (_, label, element) = best.ok_or(format!("nothing clickable called \u{201c}{target}\u{201d} is on the screen now."))?;
+        // Invoke is cleanest: it clicks most buttons, links and menu items without moving the mouse.
+        if let Ok(invoke) = element.GetCurrentPattern(UIA_InvokePatternId).and_then(|p| p.cast::<IUIAutomationInvokePattern>()) {
+            invoke.Invoke().map_err(|e| e.message())?;
+            return Ok(format!("Clicked \u{201c}{label}\u{201d}."));
+        }
+        // Otherwise a real left click at its center, marked so our own mouse hook lets it through.
+        let r = element.CurrentBoundingRectangle().map_err(|e| e.message())?;
+        if r.right <= r.left || r.bottom <= r.top {
+            return Err(format!("\u{201c}{label}\u{201d} is not visible to click."));
+        }
+        let _ = SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, crate::OUR_CLICK);
+        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, crate::OUR_CLICK);
+        Ok(format!("Clicked \u{201c}{label}\u{201d}."))
+    }
+}
+
+/// Click a button, link or menu item in the front window by the text shown on it. On its own thread so a frozen app cannot freeze us.
+pub fn click(target: &str) -> Result<String, String> {
+    let target = target.to_string();
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(click_inner(&target));
+    });
+    receive.recv_timeout(Duration::from_secs(4)).unwrap_or_else(|_| Err("the window did not respond.".into()))
+}
+
 /// Many apps do not report selections, but nearly all show the I-beam over text.
 pub fn is_text_cursor() -> bool {
     unsafe {
         let mut info = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
         GetCursorInfo(&mut info).is_ok() && LoadCursorW(None, IDC_IBEAM).is_ok_and(|ibeam| ibeam == info.hCursor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clickable_types() {
+        assert!(clickable(50000)); // Button
+        assert!(clickable(50005)); // Hyperlink
+        assert!(!clickable(50020)); // Text
+    }
+
+    #[test]
+    #[ignore] // opens Calculator and clicks 5 + 3 =; watch it on screen: cargo test -- --ignored live_click
+    fn live_click() {
+        std::process::Command::new("cmd").args(["/c", "start", "calc"]).spawn().unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        for button in ["Five", "Plus", "Three", "Equals"] {
+            println!("{button}: {:?}", click(button));
+            std::thread::sleep(Duration::from_millis(400));
+        }
     }
 }

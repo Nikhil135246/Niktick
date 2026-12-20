@@ -151,7 +151,7 @@ fn use_common_controls_6() {
 
 const WM_EVENT: u32 = WM_APP + 1;
 const WM_REPLAY: u32 = WM_APP + 2;
-const OUR_CLICK: usize = 0x5C4EE4; // marks clicks we replay, so the hook lets them through
+pub const OUR_CLICK: usize = 0x5C4EE4; // marks clicks we replay, so the hook lets them through
 const HOLD_MS: u32 = 1000;
 
 enum Event {

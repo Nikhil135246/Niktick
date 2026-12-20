@@ -29,6 +29,7 @@ pub fn run_tool(name: &str, arguments: &str, question: &str, memory: &Path) -> S
             "play_youtube" => play_youtube(&text("query")?, memory),
             "set_volume" => set_volume(a["percent"].as_f64().ok_or("missing percent")?, a["relative"].as_bool().unwrap_or(false)),
             "media_key" => media_key(&text("key")?),
+            "click" => crate::screen::click(&text("target")?),
             _ => Err(format!("there is no tool called {name}.")),
         }
     });
