@@ -27,11 +27,29 @@ fn encode(script: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(utf16)
 }
 
+/// The experimental Whisper sidecar, if it has been set up under %USERPROFILE%\.niktick-asr.
+fn whisper() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let root = std::path::PathBuf::from(std::env::var_os("USERPROFILE")?).join(".niktick-asr");
+    let (py, script) = (root.join("venv\\Scripts\\python.exe"), root.join("niktick_listen.py"));
+    (py.exists() && script.exists()).then_some((py, script))
+}
+
 /// Start listening. Read the child's stdout for recognized lines; kill the child to stop.
+/// Uses the Whisper sidecar when it is installed, otherwise the built-in Windows recognizer.
 pub fn spawn() -> std::io::Result<Child> {
-    Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encode(SCRIPT)])
-        .stdin(Stdio::null())
+    let mut cmd = match whisper() {
+        Some((py, script)) => {
+            let mut c = Command::new(py);
+            c.arg(script);
+            c
+        }
+        None => {
+            let mut c = Command::new("powershell");
+            c.args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encode(SCRIPT)]);
+            c
+        }
+    };
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
