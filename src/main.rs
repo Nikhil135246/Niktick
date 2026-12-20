@@ -828,6 +828,19 @@ fn show_settings() {
             let _ = AppendMenuW(menu, MF_STRING | checked, 10 + i, PCWSTR(label.as_ptr()));
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        // Microphone submenu: System.Speech listens to the Windows default, so picking one makes it the default.
+        let mics = voice::mics();
+        let labels: Vec<Vec<u16>> = mics.iter().map(|(_, name, _)| wide(name)).collect();
+        if let Ok(sub) = CreatePopupMenu() {
+            if mics.is_empty() {
+                let _ = AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, w!("No microphones found"));
+            }
+            for (i, (_, _, default)) in mics.iter().enumerate() {
+                let checked = if *default { MF_CHECKED } else { MF_UNCHECKED };
+                let _ = AppendMenuW(sub, MF_STRING | checked, 30 + i, PCWSTR(labels[i].as_ptr()));
+            }
+            let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Microphone"));
+        }
         let _ = AppendMenuW(menu, MF_STRING, 20, w!("What you know about me\u{2026}"));
         let _ = AppendMenuW(menu, MF_STRING, 21, w!("Quit Niktick"));
         let mut rect = RECT::default();
@@ -843,6 +856,13 @@ fn show_settings() {
             }
             20 => show_memory(),
             21 => PostQuitMessage(0),
+            i if (30..30 + mics.len()).contains(&i) => {
+                let (id, name, _) = &mics[i - 30];
+                match voice::set_mic(id) {
+                    Ok(()) => status(&format!("Microphone set to {name}. It is now Windows' default, so other apps use it too.")),
+                    Err(e) => message(&format!("Could not switch microphone: {e}")),
+                }
+            }
             _ => {}
         }
         if let Some(p) = popup() {
