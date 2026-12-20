@@ -823,7 +823,7 @@ fn ask_after_pause() {
     let Some(p) = popup() else { return };
     let mut text = edit_text(p.edit);
     p.quiet_ms = if text == p.before { p.quiet_ms + 200 } else { 0 };
-    if !text.trim().is_empty() && p.quiet_ms >= 2000 && !p.busy {
+    if !text.trim().is_empty() && p.quiet_ms >= 600 && !p.busy { // Whisper phrases arrive complete, so only a short grace
         ask();
         text.clear();
     }

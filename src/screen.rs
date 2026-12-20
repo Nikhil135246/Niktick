@@ -2,14 +2,14 @@
 use base64::Engine;
 use std::time::Duration;
 use windows::core::Interface;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{mouse_event, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP};
-use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetCursorInfo, GetForegroundWindow, GetWindow, GetWindowTextLengthW,
-    IsWindowVisible, LoadCursorW, PostMessageW, SetCursorPos, ShowWindow, CURSORINFO, GW_HWNDNEXT, IDC_IBEAM, SW_MAXIMIZE,
-    SW_MINIMIZE, SW_RESTORE, WM_CLOSE};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetCursorInfo, GetForegroundWindow, GetWindow,
+    GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindowVisible, LoadCursorW, PostMessageW, SetCursorPos, SetForegroundWindow,
+    ShowWindow, CURSORINFO, GW_HWNDNEXT, IDC_IBEAM, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WM_CLOSE};
 
 const SHOT_W: i32 = 1200;
 const SHOT_H: i32 = 800;
@@ -148,6 +148,43 @@ fn active_window() -> HWND {
             }
         }
         fg
+    }
+}
+
+struct Hunt {
+    want: String,
+    hit: HWND,
+}
+
+unsafe extern "system" fn hunt_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let hunt = &mut *(lparam.0 as *mut Hunt);
+    if IsWindowVisible(hwnd).as_bool() {
+        let mut buf = [0u16; 256];
+        let n = GetWindowTextW(hwnd, &mut buf);
+        let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]).to_lowercase();
+        if n > 0 && title.contains(&hunt.want) && class_name(hwnd) != OUR_CLASS {
+            hunt.hit = hwnd;
+            return BOOL(0); // stop enumerating
+        }
+    }
+    BOOL(1)
+}
+
+/// Bring an already-open window whose title contains `name` to the front. True if one was found.
+pub fn activate(name: &str) -> bool {
+    unsafe {
+        let mut hunt = Hunt { want: name.trim().to_lowercase(), hit: HWND::default() };
+        let _ = EnumWindows(Some(hunt_proc), LPARAM(&mut hunt as *mut _ as isize));
+        if hunt.hit.0.is_null() {
+            return false;
+        }
+        if IsIconic(hunt.hit).as_bool() {
+            let _ = ShowWindow(hunt.hit, SW_RESTORE);
+        } else {
+            let _ = ShowWindow(hunt.hit, SW_SHOW);
+        }
+        let _ = SetForegroundWindow(hunt.hit);
+        true
     }
 }
 

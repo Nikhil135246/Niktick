@@ -8,7 +8,7 @@ ROOT = os.path.expanduser(r"~\.niktick-asr")
 SR = 16000
 BLOCK = int(0.5 * SR)   # read in 0.5s chunks
 THRESH = 0.01           # RMS above this counts as speech (tune per mic)
-END_SILENCE = 0.7       # seconds of silence that ends a phrase
+END_SILENCE = 0.5       # seconds of silence that ends a phrase
 MIN_SPEECH = 0.3        # ignore blips shorter than this
 MAX_SPEECH = 20.0       # force-flush a very long phrase
 

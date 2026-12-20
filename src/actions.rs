@@ -113,6 +113,10 @@ fn installed_apps() -> Result<BTreeMap<String, String>, String> {
 }
 
 fn open_app(name: &str) -> Result<String, String> {
+    // Switch to it if it is already running, instead of starting a second copy.
+    if crate::screen::activate(name) {
+        return Ok(format!("Switched to the open {name}."));
+    }
     let apps = installed_apps()?;
     let found = find_app(name, apps.keys())
         .ok_or(format!("no app has '{name}' in its name. Try its full name, or open_website if it is a website."))?;
