@@ -4,6 +4,8 @@ mod actions;
 mod brain;
 mod http;
 mod screen;
+mod voice;
+use std::io::{BufRead, BufReader};
 
 use brain::{first_message, load_memory, system_message, Llm, Out, DEFAULT_QUESTION, SETTINGS};
 use http::wide;
@@ -158,6 +160,7 @@ enum Event {
     Hold(POINT),
     Open { p: POINT, info: Vec<(String, String)>, image: Option<String>, listen: bool },
     Write { popup: u64, text: String, status: bool },
+    Dictated { popup: u64, text: String },
     Done { popup: u64, messages: Vec<Value> },
 }
 
@@ -344,6 +347,16 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                     write(&text, if status { Tag::Status } else { Tag::Plain });
                 }
             }
+            Event::Dictated { popup: id, text } => {
+                if let Some(p) = popup().filter(|p| p.id == id && p.voice) {
+                    let now = edit_text(p.edit);
+                    let joined = if now.trim().is_empty() { text } else { format!("{now} {text}") };
+                    let w = wide(&joined);
+                    let _ = SetWindowTextW(p.edit, PCWSTR(w.as_ptr()));
+                    let end = joined.chars().count();
+                    send(p.edit, 0x00B1, end, end as isize); // EM_SETSEL: caret to the end
+                }
+            }
             Event::Done { popup: id, messages } => {
                 if let Some(p) = popup().filter(|p| p.id == id) {
                     let system = p.messages[0].clone(); // forgetting may have changed it meanwhile
@@ -457,6 +470,7 @@ struct Popup {
     image: Option<String>,
     busy: bool,
     voice: bool,
+    voice_child: Option<std::process::Child>,
     before: String,
     quiet_ms: u32,
     follow: bool, // keep the latest question at the top until the user scrolls
@@ -551,7 +565,7 @@ fn open_popup(p: POINT, info: Vec<(String, String)>, image: Option<String>, list
     }
     st.popup = Some(Popup {
         hwnd, edit, gear, output, id: st.next_id, closed: Arc::new(AtomicBool::new(false)),
-        messages: vec![system_message(memory.as_deref(), &today())], info, image, busy: false, voice: false, before: String::new(),
+        messages: vec![system_message(memory.as_deref(), &today())], info, image, busy: false, voice: false, voice_child: None, before: String::new(),
         quiet_ms: 0, follow: true, answer_at: 0, status_shown: false, output_shown: false, focused: false, alpha: 0.0, colors: c, dpi,
         fonts, field: unsafe { CreateSolidBrush(c.field) }, row, output_top: row.bottom + px(4.0), pad, line, area,
     });
@@ -584,8 +598,11 @@ fn window_size(w: i32, h: i32) -> (i32, i32) {
 }
 
 fn close_popup() {
-    if let Some(p) = state().popup.take() {
+    if let Some(mut p) = state().popup.take() {
         p.closed.store(true, SeqCst); // also stops the answer and any remaining actions
+        if let Some(mut child) = p.voice_child.take() {
+            let _ = child.kill();
+        }
         unsafe {
             let _ = DestroyWindow(p.hwnd);
             for f in p.fonts {
@@ -741,24 +758,48 @@ fn ask() {
     });
 }
 
-/// Press Win+H: Windows voice typing writes into the question box.
+/// Turn Windows' offline speech recognition on or off; recognized words go into the question box.
 fn toggle_mic() {
     let Some(p) = popup() else { return };
     unsafe {
-        let _ = SetFocus(p.edit);
-        if GetForegroundWindow() != p.hwnd { // never dictate into another app
-            status("Click this window, then the microphone.");
+        if p.voice {
+            if let Some(mut child) = p.voice_child.take() {
+                let _ = child.kill();
+            }
+            p.voice = false;
+            let _ = KillTimer(p.hwnd, TIMER_VOICE);
+            status("Stopped listening.");
             return;
         }
-        for (key, flags) in [(VK_LWIN, 0), (VK_H, 0), (VK_H, 2), (VK_LWIN, 2)] {
-            keybd_event(key.0 as u8, 0, KEYBD_EVENT_FLAGS(flags), 0);
+        let _ = SetFocus(p.edit);
+        let mut child = match voice::spawn() {
+            Ok(child) => child,
+            Err(e) => return status(&format!("Could not start voice input: {e}")),
+        };
+        let id = p.id;
+        if let Some(out) = child.stdout.take() {
+            std::thread::spawn(move || {
+                for line in BufReader::new(out).lines().map_while(Result::ok) {
+                    let line = line.trim();
+                    if line.is_empty() {
+                        continue;
+                    }
+                    if let Some(err) = line.strip_prefix("##ERR:") {
+                        post(Event::Write { popup: id, text: format!("Voice input could not start: {err}"), status: true });
+                    } else if line == "##READY" {
+                        post(Event::Write { popup: id, text: "Listening\u{2026} speak now.".into(), status: true });
+                    } else {
+                        post(Event::Dictated { popup: id, text: line.into() });
+                    }
+                }
+            });
         }
-        if !p.voice {
-            p.voice = true;
-            p.before.clear();
-            p.quiet_ms = 0;
-            SetTimer(p.hwnd, TIMER_VOICE, 200, None);
-        }
+        p.voice_child = Some(child);
+        p.voice = true;
+        p.before.clear();
+        p.quiet_ms = 0;
+        SetTimer(p.hwnd, TIMER_VOICE, 200, None);
+        status("Starting voice\u{2026}");
     }
 }
 
