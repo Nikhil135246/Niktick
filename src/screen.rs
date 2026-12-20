@@ -2,12 +2,14 @@
 use base64::Engine;
 use std::time::Duration;
 use windows::core::Interface;
-use windows::Win32::Foundation::{COLORREF, POINT};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{mouse_event, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP};
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorInfo, GetForegroundWindow, LoadCursorW, SetCursorPos, CURSORINFO, IDC_IBEAM};
+use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetCursorInfo, GetForegroundWindow, GetWindow, GetWindowTextLengthW,
+    IsWindowVisible, LoadCursorW, PostMessageW, SetCursorPos, ShowWindow, CURSORINFO, GW_HWNDNEXT, IDC_IBEAM, SW_MAXIMIZE,
+    SW_MINIMIZE, SW_RESTORE, WM_CLOSE};
 
 const SHOT_W: i32 = 1200;
 const SHOT_H: i32 = 800;
@@ -118,6 +120,54 @@ pub fn screenshot(x: i32, y: i32) -> Option<String> {
     }
 }
 
+const OUR_CLASS: &str = "NiktickPopup";
+
+fn class_name(hwnd: HWND) -> String {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+/// The top-level window the user is looking at: the foreground one, or the next visible window when Niktick is in front.
+fn active_window() -> HWND {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() && class_name(fg) != OUR_CLASS {
+            return fg;
+        }
+        let mut h = fg;
+        while !h.0.is_null() {
+            match GetWindow(h, GW_HWNDNEXT) {
+                Ok(next) if !next.0.is_null() => {
+                    h = next;
+                    if IsWindowVisible(h).as_bool() && GetWindowTextLengthW(h) > 0 && class_name(h) != OUR_CLASS {
+                        return h;
+                    }
+                }
+                _ => break,
+            }
+        }
+        fg
+    }
+}
+
+/// Minimize, maximize, restore or close the window the user is looking at.
+pub fn window_action(action: &str) -> Result<String, String> {
+    unsafe {
+        let hwnd = active_window();
+        if hwnd.0.is_null() {
+            return Err("there is no window to act on.".into());
+        }
+        match action {
+            "minimize" => { let _ = ShowWindow(hwnd, SW_MINIMIZE); Ok("Minimized the window.".into()) }
+            "maximize" => { let _ = ShowWindow(hwnd, SW_MAXIMIZE); Ok("Maximized the window.".into()) }
+            "restore" => { let _ = ShowWindow(hwnd, SW_RESTORE); Ok("Restored the window.".into()) }
+            "close" => { let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)); Ok("Closed the window.".into()) }
+            _ => Err(format!("no window action called {action}.")),
+        }
+    }
+}
+
 /// Control types we are willing to click: Button, CheckBox, ComboBox, Hyperlink, ListItem, MenuItem, RadioButton, TabItem, TreeItem, SplitButton.
 fn clickable(id: i32) -> bool {
     matches!(id, 50000 | 50002 | 50003 | 50005 | 50007 | 50011 | 50013 | 50019 | 50024 | 50031)
@@ -160,7 +210,7 @@ fn click_inner(target: &str) -> Result<String, String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL).map_err(|e| e.message())?;
-        let root = ui.ElementFromHandle(GetForegroundWindow()).map_err(|e| e.message())?;
+        let root = ui.ElementFromHandle(active_window()).map_err(|e| e.message())?;
         let walker = ui.ControlViewWalker().map_err(|e| e.message())?;
         let mut best = None;
         let mut budget = 3000; // large windows can hold thousands of elements; stop before we hang

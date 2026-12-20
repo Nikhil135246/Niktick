@@ -8,7 +8,7 @@ use crate::http;
 pub const DEFAULT_QUESTION: &str = "What is this and what does it do?";
 const SYSTEM: &str = include_str!("system_prompt.txt");
 const TOOLS: &str = include_str!("tools.json"); // the last one is remember
-pub const ACTIONS: [&str; 7] = ["remember", "open_app", "open_website", "play_youtube", "set_volume", "media_key", "click"];
+pub const ACTIONS: [&str; 8] = ["remember", "open_app", "open_website", "play_youtube", "set_volume", "media_key", "click", "window"];
 
 // ---------- Settings ----------
 
@@ -420,6 +420,10 @@ pub fn answer(llm: &Llm, messages: &mut Vec<Value>, out: &mut dyn FnMut(Out), st
         reply["tool_calls"] = calls.values()
             .map(|[id, name, args]| json!({"id": id, "type": "function", "function": {"name": name, "arguments": args}})).collect();
         messages.push(reply);
+        if calls.values().any(|[_, name, _]| name == "ignore") {
+            out(Out::Text(String::new())); // voice not meant for us: clear the "Thinking..." status, say nothing
+            return Ok(());
+        }
         quiet = true;
         for [id, name, args] in calls.values() {
             if stopped() {

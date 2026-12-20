@@ -8,7 +8,7 @@ ROOT = os.path.expanduser(r"~\.niktick-asr")
 SR = 16000
 BLOCK = int(0.5 * SR)   # read in 0.5s chunks
 THRESH = 0.01           # RMS above this counts as speech (tune per mic)
-END_SILENCE = 1.0       # seconds of silence that ends a phrase
+END_SILENCE = 0.7       # seconds of silence that ends a phrase
 MIN_SPEECH = 0.3        # ignore blips shorter than this
 MAX_SPEECH = 20.0       # force-flush a very long phrase
 
@@ -34,7 +34,9 @@ try:
                 audio, said = np.concatenate(buf), spoke
                 buf, spoke, silence = [], 0.0, 0.0
                 if said >= MIN_SPEECH:
-                    segs, _ = model.transcribe(audio, beam_size=1)
+                    segs, info = model.transcribe(audio, beam_size=1)
+                    if info.language not in ("en", "hi"):  # user speaks only English/Hindi; avoid stray languages
+                        segs, _ = model.transcribe(audio, beam_size=1, language="en")
                     text = " ".join(s.text for s in segs).strip()
                     if text:
                         print(text, flush=True)

@@ -14,6 +14,18 @@
  {
   "type": "function",
   "function": {
+   "name": "ignore",
+   "description": "The latest message is not a task or a question for you (the user was talking to someone else, or it is background speech). Do nothing and say nothing.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
    "name": "web_search",
    "description": "Search the internet for current information.",
    "parameters": {
@@ -145,6 +157,30 @@
     },
     "required": [
      "target"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "window",
+   "description": "Minimize, maximize, restore or close the window the user is looking at. Use for requests like 'minimize this', 'close this tab', 'maximize it'.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "minimize",
+       "maximize",
+       "restore",
+       "close"
+      ]
+     }
+    },
+    "required": [
+     "action"
     ]
    }
   }

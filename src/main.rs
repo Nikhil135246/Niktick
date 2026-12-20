@@ -768,7 +768,7 @@ fn toggle_mic() {
             }
             p.voice = false;
             let _ = KillTimer(p.hwnd, TIMER_VOICE);
-            status("Stopped listening.");
+            let _ = InvalidateRect(GetDlgItem(p.hwnd, ID_MIC as i32).unwrap_or_default(), None, false); // mic icon back to normal
             return;
         }
         let _ = SetFocus(p.edit);
@@ -781,13 +781,11 @@ fn toggle_mic() {
             std::thread::spawn(move || {
                 for line in BufReader::new(out).lines().map_while(Result::ok) {
                     let line = line.trim();
-                    if line.is_empty() {
-                        continue;
+                    if line.is_empty() || line == "##READY" {
+                        continue; // the red mic icon already shows that we are listening
                     }
                     if let Some(err) = line.strip_prefix("##ERR:") {
                         post(Event::Write { popup: id, text: format!("Voice input could not start: {err}"), status: true });
-                    } else if line == "##READY" {
-                        post(Event::Write { popup: id, text: "Listening\u{2026} speak now.".into(), status: true });
                     } else {
                         post(Event::Dictated { popup: id, text: line.into() });
                     }
@@ -799,7 +797,7 @@ fn toggle_mic() {
         p.before.clear();
         p.quiet_ms = 0;
         SetTimer(p.hwnd, TIMER_VOICE, 200, None);
-        status("Starting voice\u{2026}");
+        let _ = InvalidateRect(GetDlgItem(p.hwnd, ID_MIC as i32).unwrap_or_default(), None, false); // mic icon turns red
     }
 }
 
@@ -926,7 +924,8 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             SelectObject(item.hDC, p.fonts[2]);
             SetBkMode(item.hDC, TRANSPARENT);
             let mic = item.CtlID as usize == ID_MIC;
-            SetTextColor(item.hDC, if mic { c.accent } else { c.muted });
+            let color = if mic && p.voice { COLORREF(0x003C3CDC) } else if mic { c.accent } else { c.muted }; // red while listening
+            SetTextColor(item.hDC, color);
             let mut glyph: Vec<u16> = (if mic { MIC_ICON } else { GEAR_ICON }).encode_utf16().collect();
             let mut rect = item.rcItem;
             DrawTextW(item.hDC, &mut glyph, &mut rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
